@@ -1,0 +1,62 @@
+name: build-sm75
+# Private self-build of sfumato-ai/tela for Turing (RTX 20 / T4). Upstream source is pinned by commit.
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      CUDA_VER: "12.8"
+      TELA_SHA: 653beed99c32d467e848fbab55383c0b1ef86e99
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sfumato-ai/tela
+          ref: ${{ env.TELA_SHA }}
+          persist-credentials: false
+      - name: Install CUDA toolkit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $i = "$env:RUNNER_TEMP\cuda.exe"
+          curl.exe -fsSL "https://developer.download.nvidia.com/compute/cuda/12.8.1/network_installers/cuda_12.8.1_windows_network.exe" -o $i
+          $p = Start-Process -FilePath $i -ArgumentList "-s nvcc_12.8 cudart_12.8 cublas_12.8 cublas_dev_12.8 nvml_dev_12.8" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "CUDA installer exit $($p.ExitCode)" }
+          $c = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
+          & "$c\bin\nvcc.exe" --version
+          "CUDA_PATH=$c" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "CUDACXX=$c\bin\nvcc.exe" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "$c\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure (sm_75)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=75 \
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DTELA_TESTS=OFF -DTELA_ROOFLINE_BENCH=OFF
+      - name: Build
+        shell: bash
+        run: cmake --build build --parallel --target tela tela_w4a4 tela-cli
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake --install build --prefix stage
+          Get-ChildItem "$env:CUDA_PATH\bin" -Recurse -Include cudart64_12.dll,cublasLt64_12.dll | Copy-Item -Destination stage\bin\
+          foreach ($d in "cudart64_12.dll","cublasLt64_12.dll") { if (-not (Test-Path "stage\bin\$d")) { throw "missing $d" } }
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.txt stage\
+          $h = (& .\stage\bin\tela.exe --help 2>&1 | Out-String)
+          if ($h -notmatch "usage:") { throw "tela --help failed" }
+          & .\stage\bin\tela.exe doctor --json 2>$null
+          $global:LASTEXITCODE = 0
+          Get-ChildItem stage\bin -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Tee-Object stage\SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tela-v0.5.26-sm75-win64-cu128
+          path: stage
+          if-no-files-found: error
+          retention-days: 7
