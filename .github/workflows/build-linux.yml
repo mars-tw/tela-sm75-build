@@ -1,5 +1,5 @@
-name: build-sm75-linux
-# Self-build of sfumato-ai/tela for Tesla T4 (sm_75). Upstream source is pinned by commit.
+name: build-sm75-sm89-linux
+# Self-build of sfumato-ai/tela for Tesla T4 (sm_75) and L4 (sm_89). Upstream source is pinned by commit.
 on: workflow_dispatch
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=75 \
+          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES="75;89" \
             -DTELA_TESTS=OFF -DTELA_ROOFLINE_BENCH=OFF \
             -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
           cmake --build build --parallel --target tela-cli libtela.so libtela_w4a4.so
@@ -60,14 +60,14 @@ jobs:
           cp /tmp/tela-stripped slim/bin/tela; chmod 755 slim/bin/tela
           cp stage/lib/libcudart.so.12 slim/lib/
           cp -r stage/assets stage/presets LICENSE THIRD_PARTY_NOTICES.txt slim/
-          tar -C slim -cf - bin lib assets presets LICENSE THIRD_PARTY_NOTICES.txt | xz -9e -T0 > dist/tela-v0.5.26-sm75-linux-cu128-slim.tar.xz
+          tar -C slim -cf - bin lib assets presets LICENSE THIRD_PARTY_NOTICES.txt | xz -9e -T0 > dist/tela-v0.5.26-sm75-sm89-linux-cu128-slim.tar.xz
           mkdir check && tar -xJf dist/*.tar.xz -C check && cp stage/lib/libcublasLt.so.12 check/lib/
           env -u LD_LIBRARY_PATH ./check/bin/tela doctor || true
           env -u LD_LIBRARY_PATH ./check/bin/tela --help 2>&1 | grep -qi "usage:"
           (cd dist && sha256sum * | tee SHA256SUMS.txt; ls -la)
       - uses: actions/upload-artifact@v4
         with:
-          name: tela-v0.5.26-sm75-linux-cu128
+          name: tela-v0.5.26-sm75-sm89-linux-cu128
           path: dist
           if-no-files-found: error
           retention-days: 14
